@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="実の保管帳">
+<title>わくわくの実 保管帳</title>
+<meta name="claude:search" content="モンストのわくわくの実を複数アカウントで管理する保管帳。どのアカウントにどの実が何個あるかを登録し、実の種類やアカウントから検索できる。">
+<style>
+:root{--bg:#f6f4ef;--card:#fff;--ink:#22201c;--sub:#746f66;--line:#d6d0c4;--acc:#d9532c;--on:#fff;--head:#ece8df;--has:#fdebe3}
+@media (prefers-color-scheme:dark){:root{--bg:#17161a;--card:#222126;--ink:#eeeae3;--sub:#a39d93;--line:#44424a;--acc:#f0764f;--on:#1b120e;--head:#2e2c33;--has:#3b2a25}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.35 system-ui,sans-serif}
+#app{display:flex;flex-direction:column;height:100vh;height:100dvh;padding:8px;gap:6px}
+input,select,textarea,button{font:inherit;font-size:16px;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:7px 9px;min-width:0}
+button{cursor:pointer}
+.bar{display:flex;gap:6px;align-items:center}.bar input[type=search]{flex:1}
+small,.sub{color:var(--sub);font-size:12px}label{white-space:nowrap}
+#wrap{flex:1;overflow:auto;border:1px solid var(--line);background:var(--card)}
+table{border-collapse:separate;border-spacing:0;min-width:100%}
+th,td{border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:0}
+thead th{position:sticky;top:0;background:var(--head);padding:7px 4px;z-index:2;min-width:74px;overflow-wrap:anywhere}
+tbody th{position:sticky;left:0;background:var(--head);text-align:left;padding:5px 7px;font-weight:500;z-index:1;min-width:96px}
+thead th:first-child{left:0;z-index:3}
+tr.grp th{background:var(--ink);color:var(--bg);font-weight:700;font-size:12px;padding:3px 7px}
+tr.grp th span{position:sticky;left:7px}
+td button{display:block;width:100%;min-height:34px;border:0;border-radius:0;background:none;font-size:13px;font-weight:700;padding:3px;text-align:center}
+td.has{background:var(--has)}td button span{display:block;white-space:nowrap}
+dialog{width:min(440px,94vw);max-height:85dvh;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);padding:14px}
+dialog::backdrop{background:#0008}
+.row{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line);padding:6px 0}
+.row div{flex:1;min-width:0;overflow-wrap:anywhere}.row button{padding:4px 13px}.row input{flex:1}
+.pri{background:var(--acc);border-color:var(--acc);color:var(--on);font-weight:700}
+tbody th{max-width:96px;overflow-wrap:anywhere;font-weight:700}thead th{min-width:72px}
+td button{font-size:11px;min-height:40px;font-weight:600}td button+button{border-top:1px dashed var(--line)}
+td button.dim{opacity:.3}td button.add{color:var(--sub);font-size:16px}
+.accs{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:8px 0}.accs button[aria-pressed=true]{background:var(--ink);color:var(--bg);font-weight:700}
+.f{display:flex;gap:6px;margin-top:6px}.f select:first-child{flex:1}
+dialog>input,dialog>.full{width:100%;margin-top:8px}
+table{table-layout:fixed;width:100%;min-width:340px}thead th{min-width:0}thead th:first-child{width:24%}tbody th{min-width:0;max-width:none}td button span{white-space:normal;overflow-wrap:anywhere;margin-bottom:2px}
+</style></head><body><div id="app">
+<div class="bar"><input id="q" type="search" placeholder="🔍 キャラ名・実の名前で検索" aria-label="検索"></div>
+<button id="new" class="pri">＋ キャラと実を登録</button>
+<small id="status">読み込み中…</small>
+<div id="wrap"><table id="table"></table></div>
+<div class="bar"><small style="flex:1">マスを押すと登録・修正できます</small><button id="bk">バックアップ</button></div>
+</div>
+<dialog id="dlg"></dialog>
+<script>
+const $=i=>document.getElementById(i);
+const TYPES={};
+for(const k of ['同族','撃種','戦型'])TYPES[k+'の絆']=['加撃','加命撃','加撃速','加命','加速','加速命'].map(v=>k+'の絆・'+v);
+TYPES['汎用・サポート']=['熱き友撃の力','速必殺の力','将命削りの力','兵命削りの力','ケガ減りの力','ハート強化の力','荒稼ぎの力'];
+TYPES['その他']=['一撃失心の力','ちび癒しの力','毒がまんの力','スピクリの力','スコア稼ぎの力','Sランクの力','学びの力'];
+const ALL=Object.values(TYPES).flat(),GRADES=['特級EL','特級L','特級M','特級','1級以下'];
+const ACC=['メイン','サブ1','サブ2','サブ3'];
+const SHORT={'特級EL':'EL','特級L':'L','特級M':'M','特級':'特','1級以下':'1級↓'};
+const short=t=>t.replace('の絆・','').replace(/の力$/,'');
+let docs={},db=null,path='';
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const opt=(v,t)=>{const o=el('option',null,t??v);o.value=v;return o};
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const btn=(t,fn,c)=>{const b=el('button',c,t);b.type='button';b.onclick=fn;return b};
+const charas=()=>Object.entries(docs).filter(([,d])=>d.kind==='chara');
+function local(){try{localStorage.setItem('wk',JSON.stringify(docs))}catch(e){$('status').textContent='この環境では保存できません。'}}
+async function put(id,d){
+  if(d)docs[id]=d;else delete docs[id];
+  render();
+  if(!db){local();return}
+  try{const r=db.doc(path+'/'+id);await(d?r.set(d):r.delete())}
+  catch(e){$('status').textContent='保存に失敗しました。通信を確認して、もう一度操作してください。'}
+}
+function form(id,acc,name){
+  const old=docs[id],d=$('dlg');d.replaceChildren();
+  let cur=old?old.acc:acc;
+  d.append(el('b',null,old?'修正':'登録'));
+  const accs=el('div','accs');
+  const mark=()=>[...accs.children].forEach((b,i)=>b.setAttribute('aria-pressed',i===cur));
+  ACC.forEach((n,i)=>accs.append(btn(n,()=>{cur=i;mark()})));mark();
+  const nm=el('input');nm.placeholder='キャラ名';nm.maxLength=40;nm.value=old?old.name:name||'';nm.setAttribute('list','names');
+  const dl=el('datalist');dl.id='names';[...new Set(charas().map(([,x])=>x.name))].forEach(n=>dl.append(opt(n)));
+  const rows=el('div');
+  const addRow=f=>{const r=el('div','f'),t=el('select'),g=el('select');t.setAttribute('aria-label','実');g.setAttribute('aria-label','等級');
+    t.append(opt('','実を選ぶ'));for(const [k,l] of Object.entries(TYPES)){const og=el('optgroup');og.label=k;l.forEach(v=>og.append(opt(v)));t.append(og)}
+    GRADES.forEach(v=>g.append(opt(v)));t.value=f?f.type:'';g.value=f?f.grade:'特級L';
+    const x=btn('×',()=>r.remove());x.setAttribute('aria-label','この実を消す');r.append(t,g,x);rows.append(r)};
+  (old&&old.fruits.length?old.fruits:[null]).forEach(addRow);
+  const msg=el('small');
+  d.append(accs,nm,dl,rows,btn('＋ 実をもう1つ',()=>addRow(),'full'),btn('保存',()=>{
+    const name=nm.value.trim();
+    if(cur==null){msg.textContent='アカウントを選んでください。';return}
+    if(!name){msg.textContent='キャラ名を入力してください。';return}
+    const fruits=[...rows.children].map(r=>{const [t,g]=r.querySelectorAll('select');return{type:t.value,grade:g.value}}).filter(f=>f.type);
+    d.close();put(old?id:uid(),{kind:'chara',acc:cur,name,fruits})},'pri full'),msg);
+  if(old){let sure=false;const del=btn('このキャラを削除',()=>{if(sure){d.close();put(id,null)}else{sure=true;del.textContent='本当に削除する'}},'full');d.append(del)}
+  d.append(btn('閉じる',()=>d.close(),'full'));
+  d.showModal();
+}
+function render(){
+  const words=$('q').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const accW=words.filter(w=>ACC.some(a=>a.toLowerCase()===w));
+  const rest=words.filter(w=>!accW.includes(w));
+  const cols=[0,1,2,3].filter(i=>!accW.length||accW.includes(ACC[i].toLowerCase()));
+  const hit=x=>rest.every(w=>[x.name,...x.fruits.map(f=>f.type+' '+short(f.type)+' '+f.grade)].join(' ').toLowerCase().includes(w));
+  const list=charas().filter(([,x])=>cols.includes(x.acc));
+  const names=[...new Set(list.filter(([,x])=>hit(x)).map(([,x])=>x.name))].sort((a,b)=>a.localeCompare(b,'ja'));
+  const head=el('thead'),hr=el('tr'),tb=el('tbody');
+  hr.append(el('th',null,'キャラ'),...cols.map(i=>el('th',null,ACC[i])));head.append(hr);
+  names.forEach(name=>{const tr=el('tr');tr.append(el('th',null,name));
+    cols.forEach(i=>{const td=el('td'),mine=list.filter(([,x])=>x.acc===i&&x.name===name);
+      mine.forEach(([id,x])=>{const b=btn('',()=>form(id),hit(x)?'':'dim');
+        x.fruits.forEach(f=>b.append(el('span',null,short(f.type)+' '+SHORT[f.grade])));
+        if(!x.fruits.length)b.append(el('span',null,'実なし'));td.append(b);if(hit(x))td.className='has'});
+      if(!mine.length){const b=btn('＋',()=>form(null,i,name),'add');b.setAttribute('aria-label',ACC[i]+'に'+name+'を登録');td.append(b)}
+      tr.append(td)});
+    tb.append(tr)});
+  if(!names.length){const tr=el('tr'),td=el('td',null,words.length?'見つかりません':'まだ登録がありません。上の「＋」から登録してください。');td.colSpan=cols.length+1;td.style.padding='12px';tr.append(td);tb.append(tr)}
+  $('table').replaceChildren(head,tb);
+}
+function backup(){
+  const d=$('dlg'),t=el('textarea'),msg=el('small');d.replaceChildren();t.rows=6;t.className='full';t.setAttribute('aria-label','バックアップ');
+  d.append(el('b',null,'バックアップ'),t,msg,btn('書き出してコピー',async()=>{t.value=JSON.stringify(docs);try{await navigator.clipboard.writeText(t.value);msg.textContent='コピーしました。'}catch(e){t.select();msg.textContent='選択した文字をコピーしてください。'}},'full'),
+  btn('貼り付けた内容を読み込む',async()=>{try{let n=0;for(const [i,x] of Object.entries(JSON.parse(t.value))){
+    if(!/^[a-z0-9]+$/.test(i)||x.kind!=='chara'||!ACC[x.acc]||typeof x.name!=='string'||!Array.isArray(x.fruits))continue;
+    await put(i,{kind:'chara',acc:x.acc,name:x.name,fruits:x.fruits.filter(f=>ALL.includes(f.type)&&GRADES.includes(f.grade)).map(f=>({type:f.type,grade:f.grade}))});n++}
+    msg.textContent=n+'件読み込みました。'}catch(e){msg.textContent='読み込めませんでした。'}},'full'),btn('閉じる',()=>d.close(),'full'));
+  d.showModal();
+}
+$('new').onclick=()=>form(null,null,'');
+$('bk').onclick=backup;
+$('q').oninput=render;
+(async()=>{
+  const forms=[...document.querySelectorAll('#app button,#app input,#app select')];forms.forEach(e=>e.disabled=true);
+  const ready=()=>{forms.forEach(e=>e.disabled=false);render()};
+  try{if(window.claude){const [d,u]=await Promise.all([claude.use('db'),claude.use('user')]);if(d&&u){const id=await u.id();if(id){db=d;path='data/users/'+id}}}}catch(e){}
+  if(!db){try{docs=JSON.parse(localStorage.getItem('wk'))||{}}catch(e){}$('status').textContent='この端末のブラウザ内に保存します。';ready();return}
+  const timer=setTimeout(()=>$('status').textContent='読み込めません。ページを開き直してください。',10000);
+  db.collection(path).onSnapshot(s=>{clearTimeout(timer);docs={};s.docs.forEach(x=>docs[x.id]={...x.data()});
+    if($('status').textContent.startsWith('読み込'))$('status').textContent='自動保存（自分だけのデータ）';ready()},
+    ()=>{clearTimeout(timer);$('status').textContent='読み込めません。ページを開き直してください。'});
+})();
+</script></body></html>
